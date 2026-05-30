@@ -86,9 +86,9 @@
     <div class="card-header">Pembayaran Terkini</div>
     @foreach($recentPayments as $payment)
     <div class="list-item">
-        <div class="list-icon" style="background: {{ $payment->status === 'verified' ? '#2E7D32' : ($payment->status === 'pending' ? '#F9A825' : '#C62828') }};">
+        <div class="list-icon" style="background: {{ $payment->status === 'completed' ? '#2E7D32' : ($payment->status === 'pending' ? '#F9A825' : '#C62828') }};">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" d="{{ $payment->status === 'verified' ? 'M4.5 12.75l6 6 9-13.5' : 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z' }}" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="{{ $payment->status === 'completed' ? 'M4.5 12.75l6 6 9-13.5' : 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z' }}" />
             </svg>
         </div>
         <div class="list-content">
@@ -96,9 +96,9 @@
             <div class="list-subtitle">{{ $payment->payment_date?->format('d/m/Y') ?? '-' }} &middot; {{ ucfirst($payment->payment_method ?? '-') }}</div>
         </div>
         <div>
-            <div class="list-amount" style="color: {{ $payment->status === 'verified' ? '#2E7D32' : '#E65100' }}">RM {{ number_format($payment->amount, 2) }}</div>
+            <div class="list-amount" style="color: {{ $payment->status === 'completed' ? '#2E7D32' : '#E65100' }}">RM {{ number_format($payment->amount, 2) }}</div>
             <div style="text-align: right;">
-                <span class="badge {{ $payment->status === 'verified' ? 'badge-success' : ($payment->status === 'pending' ? 'badge-warning' : 'badge-danger') }}">
+                <span class="badge {{ $payment->status === 'completed' ? 'badge-success' : ($payment->status === 'pending' ? 'badge-warning' : 'badge-danger') }}">
                     {{ ucfirst($payment->status) }}
                 </span>
             </div>

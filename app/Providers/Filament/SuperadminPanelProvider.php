@@ -42,6 +42,7 @@ class SuperadminPanelProvider extends PanelProvider
             ->widgets([
                 AccountWidget::class,
                 FilamentInfoWidget::class,
+                \App\Filament\Superadmin\Widgets\PendingVerificationsWidget::class,
             ])
             ->middleware([
                 EncryptCookies::class,

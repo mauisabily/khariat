@@ -6,6 +6,7 @@ use App\Models\Dependent;
 use App\Models\MagicLink;
 use App\Models\Member;
 use App\Models\User;
+use App\Services\KutipanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
@@ -76,6 +77,12 @@ class RegistrationController extends Controller
             'used_at' => now(),
             'used_by_member_id' => $member->id,
         ]);
+
+        try {
+            $kutipan = new KutipanService($member);
+            $kutipan->generateMonthlyFees();
+        } catch (\Exception $e) {
+        }
 
         return view('auth.register-link', [
             'token' => $token,

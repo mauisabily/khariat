@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Dependent;
 use App\Models\Expense;
+use App\Models\Fee;
 use App\Models\MagicLink;
 use App\Models\MasjidSetting;
 use App\Models\Member;
 use App\Models\Payment;
+use App\Services\KutipanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -44,7 +46,7 @@ class AdminMobileController extends Controller
             $memberIds = $members->pluck('id');
             $data['totalDependents'] = Dependent::whereIn('member_id', $memberIds)->where('approval_status', 'approved')->where('status', 'active')->count();
             $data['pendingPayments'] = Payment::whereIn('member_id', $memberIds)->where('status', 'pending')->count();
-            $data['totalRevenue'] = (float) Payment::whereIn('member_id', $memberIds)->where('status', 'verified')->sum('amount');
+            $data['totalRevenue'] = (float) Payment::whereIn('member_id', $memberIds)->where('status', 'completed')->sum('amount');
             $data['totalExpenses'] = (float) Expense::where('masjid_id', $masjid->id)->sum('amount');
             $data['recentPayments'] = Payment::whereIn('member_id', $memberIds)
                 ->with('member')
@@ -127,21 +129,205 @@ class AdminMobileController extends Controller
     {
         $user = Auth::user();
         $masjid = $this->getMasjid();
-        $payments = collect();
+        $members = collect();
+        $recentPayments = collect();
+
         if ($masjid) {
             $memberIds = $masjid->members()->pluck('id');
-            $payments = Payment::whereIn('member_id', $memberIds)
+            $members = $masjid->members()->select('id', 'name', 'member_id', 'phone')->get();
+            $recentPayments = Payment::whereIn('member_id', $memberIds)
                 ->with('member')
                 ->latest('payment_date')
+                ->limit(10)
                 ->get();
         }
+
+        $setting = MasjidSetting::where('masjid_id', $masjid?->id)->first();
+        $qrCodeUrl = ($setting && $setting->qr_code_path) ? \Storage::disk('public')->url($setting->qr_code_path) : null;
 
         return view('admin-mobile.payments', [
             'user' => $user,
             'masjid' => $masjid,
-            'payments' => $payments,
+            'members' => $members,
+            'recentPayments' => $recentPayments,
+            'membersJson' => $members->toJson(),
+            'setting' => $setting,
+            'qrCodeUrl' => $qrCodeUrl,
             'activeMenu' => 'payments',
         ]);
+    }
+
+    public function paymentsSearch($memberId)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        $member = Member::where('id', $memberId)
+            ->where('masjid_id', $masjid->id)
+            ->firstOrFail();
+
+        $unpaidFees = Fee::where('member_id', $member->id)
+            ->where('status', 'unpaid')
+            ->get();
+
+        $recentPayments = Payment::where('member_id', $member->id)
+            ->with('member')
+            ->latest('payment_date')
+            ->limit(10)
+            ->get();
+
+        $setting = MasjidSetting::where('masjid_id', $masjid->id)->first();
+        $qrCodeUrl = ($setting && $setting->qr_code_path) ? \Storage::disk('public')->url($setting->qr_code_path) : null;
+
+        return view('admin-mobile.payments', [
+            'user' => $user,
+            'masjid' => $masjid,
+            'members' => $masjid->members()->select('id', 'name', 'member_id', 'phone')->get(),
+            'selectedMember' => $member,
+            'unpaidFees' => $unpaidFees,
+            'recentPayments' => $recentPayments,
+            'membersJson' => $masjid->members()->select('id', 'name', 'member_id')->get()->toJson(),
+            'setting' => $setting,
+            'qrCodeUrl' => $qrCodeUrl,
+            'activeMenu' => 'payments',
+        ]);
+    }
+
+    public function processPayment(Request $request)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        $request->validate([
+            'member_id' => 'required|exists:members,id',
+            'fee_ids' => 'required|string',
+            'amount' => 'required|numeric|min:0.01',
+            'payment_method' => 'required|in:manual,bank_transfer',
+            'payment_id' => 'required|string',
+        ]);
+
+        $feeIds = array_map('intval', explode(',', $request->fee_ids));
+        $member = Member::find($request->member_id);
+
+        $payment = Payment::create([
+            'payment_id' => $request->payment_id,
+            'member_id' => $request->member_id,
+            'fee_id' => null,
+            'amount' => $request->amount,
+            'payment_method' => $request->payment_method === 'bank_transfer' ? 'bank_transfer' : 'manual',
+            'payment_date' => now(),
+            'status' => 'completed',
+            'verified_by' => $user->id,
+            'verified_at' => now(),
+            'notes' => 'Pembayaran ' . count($feeIds) . ' bulan',
+        ]);
+
+        foreach ($feeIds as $feeId) {
+            $fee = Fee::where('id', $feeId)
+                ->where('member_id', $request->member_id)
+                ->first();
+
+            if ($fee) {
+                $fee->update([
+                    'status' => 'paid',
+                    'paid_amount' => $fee->amount,
+                    'paid_date' => now(),
+                ]);
+            }
+        }
+
+        return redirect()->route('admin.payments')->with('success', 'Pembayaran RM ' . number_format($request->amount, 2) . ' untuk ' . ($member->name ?? 'ahli') . ' berjaya direkodkan.');
+    }
+
+    public function confirmQrPayment(Request $request)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        $request->validate([
+            'member_id' => 'required|exists:members,id',
+            'fee_ids' => 'required|string',
+            'amount' => 'required|numeric|min:0.01',
+            'payment_id' => 'required|string',
+        ]);
+
+        $feeIds = array_map('intval', explode(',', $request->fee_ids));
+        $member = Member::find($request->member_id);
+
+        $payment = Payment::create([
+            'payment_id' => $request->payment_id,
+            'member_id' => $request->member_id,
+            'fee_id' => null,
+            'amount' => $request->amount,
+            'payment_method' => 'qr_payment',
+            'payment_date' => now(),
+            'status' => 'completed',
+            'verified_by' => $user->id,
+            'verified_at' => now(),
+            'notes' => 'Pembayaran QR - ' . count($feeIds) . ' bulan',
+        ]);
+
+        foreach ($feeIds as $feeId) {
+            $fee = Fee::where('id', $feeId)
+                ->where('member_id', $request->member_id)
+                ->first();
+
+            if ($fee) {
+                $fee->update([
+                    'status' => 'paid',
+                    'paid_amount' => $fee->amount,
+                    'paid_date' => now(),
+                ]);
+            }
+        }
+
+        return redirect()->route('admin.payments')->with('success', 'Pembayaran QR RM ' . number_format($request->amount, 2) . ' untuk ' . ($member->name ?? 'ahli') . ' berjaya direkodkan.');
+    }
+
+    public function showQR($memberId, $feeId)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        $member = Member::where('id', $memberId)
+            ->where('masjid_id', $masjid->id)
+            ->firstOrFail();
+
+        $fee = Fee::where('id', $feeId)
+            ->where('member_id', $member->id)
+            ->firstOrFail();
+
+        return view('admin-mobile.payment-qr', [
+            'user' => $user,
+            'masjid' => $masjid,
+            'member' => $member,
+            'fee' => $fee,
+            'activeMenu' => 'payments',
+        ]);
+    }
+
+    public function downloadReceipt($paymentId)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        $payment = Payment::where('payment_id', $paymentId)
+            ->where('member_id', '!=', null)
+            ->firstOrFail();
+
+        $member = $payment->member;
+        if ($member && $member->masjid_id !== $masjid->id) {
+            abort(403);
+        }
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.receipt', [
+            'payment' => $payment,
+            'masjid' => $masjid,
+        ]);
+
+        $pdf->setPaper('a5', 'portrait');
+
+        return $pdf->download('resit-' . $payment->payment_id . '.pdf');
     }
 
     public function magicLinks()
@@ -245,6 +431,12 @@ class AdminMobileController extends Controller
             'member_id' => $member->id,
         ]);
 
+        try {
+            $kutipan = new KutipanService($member);
+            $kutipan->generateMonthlyFees();
+        } catch (\Exception $e) {
+        }
+
         return redirect()->route('admin.magic-links')->with('success', 'Ahli berjaya ditambah: ' . $request->name);
     }
 
@@ -320,11 +512,59 @@ class AdminMobileController extends Controller
     {
         $user = Auth::user();
         $masjid = $this->getMasjid();
+        $setting = $masjid ? MasjidSetting::where('masjid_id', $masjid->id)->first() : null;
 
         return view('admin-mobile.profile', [
             'user' => $user,
             'masjid' => $masjid,
+            'setting' => $setting,
             'activeMenu' => 'profile',
         ]);
+    }
+
+    public function updateProfile(Request $request)
+    {
+        $user = Auth::user();
+        $masjid = $this->getMasjid();
+
+        if (!$masjid) {
+            return redirect()->route('admin.profile')->with('error', 'Masjid tidak dijumpai.');
+        }
+
+        $setting = MasjidSetting::firstOrCreate(['masjid_id' => $masjid->id]);
+
+        $request->validate([
+            'qr_code' => 'nullable|image|mimes:jpeg,png,jpg|max:5120',
+            'bank_header' => 'nullable|image|mimes:jpeg,png,jpg|max:5120',
+            'bank_name' => 'nullable|string|max:100',
+            'bank_account_number' => 'nullable|string|max:50',
+            'bank_account_name' => 'nullable|string|max:200',
+        ]);
+
+        $data = [
+            'bank_name' => $request->bank_name,
+            'bank_account_number' => $request->bank_account_number,
+            'bank_account_name' => $request->bank_account_name,
+            'is_verified' => false,
+            'rejection_reason' => null,
+        ];
+
+        if ($request->hasFile('qr_code')) {
+            if ($setting->qr_code_path && \Storage::disk('public')->exists($setting->qr_code_path)) {
+                \Storage::disk('public')->delete($setting->qr_code_path);
+            }
+            $data['qr_code_path'] = $request->file('qr_code')->store('qr-codes', 'public');
+        }
+
+        if ($request->hasFile('bank_header')) {
+            if ($setting->bank_header_path && \Storage::disk('public')->exists($setting->bank_header_path)) {
+                \Storage::disk('public')->delete($setting->bank_header_path);
+            }
+            $data['bank_header_path'] = $request->file('bank_header')->store('bank-headers', 'public');
+        }
+
+        $setting->update($data);
+
+        return redirect()->route('admin.profile')->with('success', 'Maklumat pembayaran berjaya dikemaskini. Menunggu pengesahan Superadmin.');
     }
 }

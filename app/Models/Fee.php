@@ -16,6 +16,7 @@ class Fee extends Model
         'paid_amount',
         'paid_date',
         'year',
+        'month',
         'notes'
     ];
 

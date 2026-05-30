@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Dependent;
+use App\Models\Fee;
 use App\Models\MasjidSetting;
 use App\Models\Member;
+use App\Models\Payment;
+use App\Services\AffanPayService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -64,9 +67,9 @@ class UserDashboardController extends Controller
 
         if ($member) {
             $data['dependentsCount'] = $member->dependents()->where('approval_status', 'approved')->where('status', 'active')->count();
-            $data['pendingFeesCount'] = $member->fees()->where('status', 'pending')->count();
-            $data['pendingFeesAmount'] = (float) $member->fees()->where('status', 'pending')->sum('amount');
-            $data['totalPaid'] = (float) $member->payments()->where('status', 'verified')->sum('amount');
+            $data['pendingFeesCount'] = $member->fees()->where('status', 'unpaid')->count();
+            $data['pendingFeesAmount'] = (float) $member->fees()->where('status', 'unpaid')->sum('amount');
+            $data['totalPaid'] = (float) $member->payments()->where('status', 'completed')->sum('amount');
             $data['recentPayments'] = $member->payments()
                 ->with('fee')
                 ->latest('payment_date')
@@ -174,12 +177,139 @@ class UserDashboardController extends Controller
     public function payments()
     {
         $member = $this->getMember();
-        $payments = $member ? $member->payments()->with('fee')->latest('payment_date')->get() : collect();
+
+        $unpaidFees = collect();
+        $verifiedPayments = collect();
+        $pendingPayments = collect();
+
+        if ($member) {
+            $unpaidFees = Fee::where('member_id', $member->id)
+                ->where('status', 'unpaid')
+                ->get();
+
+            $verifiedPayments = $member->payments()
+                ->with('fee')
+                ->where('status', 'completed')
+                ->latest('payment_date')
+                ->get();
+
+            $pendingPayments = $member->payments()
+                ->with('fee')
+                ->where('status', 'pending')
+                ->latest('payment_date')
+                ->get();
+        }
 
         return view('user.payments', [
             'member' => $member,
-            'payments' => $payments,
+            'unpaidFees' => $unpaidFees,
+            'verifiedPayments' => $verifiedPayments,
+            'pendingPayments' => $pendingPayments,
             'activeMenu' => 'payments',
         ]);
+    }
+
+    public function payOnline(Request $request)
+    {
+        $member = $this->getMember();
+        if (!$member) {
+            return redirect()->route('user.payments')->with('error', 'Akaun ahli tidak dijumpai.');
+        }
+
+        $feeIds = array_map('intval', explode(',', $request->fee_ids));
+        $totalAmount = (float) $request->amount;
+
+        $fees = Fee::whereIn('id', $feeIds)
+            ->where('member_id', $member->id)
+            ->where('status', 'unpaid')
+            ->get();
+
+        if ($fees->isEmpty()) {
+            return redirect()->route('user.payments')->with('error', 'Tiada yuran dipilih untuk dibayar.');
+        }
+
+        $invoiceNumbers = $fees->pluck('invoice_number')->implode(', ');
+
+        $affanpay = new AffanPayService();
+
+        $bill = $affanpay->createBill([
+            'name' => 'Yuran Kariah - ' . $invoiceNumbers,
+            'description' => 'Pembayaran yuran untuk ' . $member->name . ' (' . $fees->count() . ' bulan)',
+            'amount' => number_format($totalAmount, 2, '.', ''),
+            'customer_name' => $member->name,
+            'customer_email' => $member->email ?? $member->name . '@khairat.local',
+            'customer_phone' => $member->phone ?? '',
+            'external_ref' => 'PAY-' . $member->id . '-' . time(),
+            'redirect_url' => config('services.affanpay.redirect_url', url('/user/pembayaran')),
+            'callback_url' => config('services.affanpay.callback_url', url('/api/payment/affanpay/callback')),
+        ]);
+
+        if ($bill && isset($bill['url'])) {
+            $payment = Payment::create([
+                'payment_id' => $bill['external_ref'] ?? 'AFF-' . time(),
+                'member_id' => $member->id,
+                'fee_id' => null,
+                'amount' => $totalAmount,
+                'payment_method' => 'affanpay',
+                'payment_date' => now(),
+                'status' => 'pending',
+                'reference_number' => $bill['id'] ?? null,
+                'notes' => 'Pembayaran ' . $fees->count() . ' bulan: ' . $invoiceNumbers,
+            ]);
+
+            foreach ($fees as $fee) {
+                $fee->update([
+                    'status' => 'paid',
+                    'paid_amount' => $fee->amount,
+                    'paid_date' => now(),
+                ]);
+            }
+
+            return redirect($bill['url']);
+        }
+
+        return redirect()->route('user.payments')->with('error', 'Gagal menjana bil pembayaran. Sila cuba lagi.');
+    }
+
+    public function paymentCallback(Request $request)
+    {
+        $billId = $request->query('bill_id') ?? $request->input('bill_id');
+
+        if (!$billId) {
+            return response()->json(['error' => 'No bill_id provided'], 400);
+        }
+
+        $affanpay = new AffanPayService();
+        $result = $affanpay->requery($billId);
+
+        if (!$result || !isset($result['data']['payments'])) {
+            return response()->json(['error' => 'Unable to requery payment'], 400);
+        }
+
+        foreach ($result['data']['payments'] as $payment) {
+            if (($payment['status_code'] ?? 0) == 1) {
+                $existingPayment = Payment::where('reference_number', $billId)
+                    ->where('status', 'pending')
+                    ->first();
+
+                if ($existingPayment) {
+                    $existingPayment->update([
+                        'status' => 'completed',
+                        'gateway_response' => $payment,
+                    ]);
+
+                    $fee = Fee::find($existingPayment->fee_id);
+                    if ($fee) {
+                        $fee->update([
+                            'status' => 'completed',
+                            'paid_amount' => $existingPayment->amount,
+                            'paid_date' => now(),
+                        ]);
+                    }
+                }
+            }
+        }
+
+        return response()->json(['success' => true]);
     }
 }

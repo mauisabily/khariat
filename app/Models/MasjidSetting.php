@@ -16,6 +16,13 @@ class MasjidSetting extends Model
         'dep_child_unmarried_only',
         'dep_parent',
         'dep_sibling',
+        'qr_code_path',
+        'bank_name',
+        'bank_account_number',
+        'bank_account_name',
+        'bank_header_path',
+        'is_verified',
+        'rejection_reason',
     ];
 
     protected $casts = [
@@ -26,6 +33,7 @@ class MasjidSetting extends Model
         'dep_child_unmarried_only' => 'boolean',
         'dep_parent' => 'boolean',
         'dep_sibling' => 'boolean',
+        'is_verified' => 'boolean',
     ];
 
     public function masjid()
