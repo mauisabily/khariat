@@ -575,6 +575,7 @@ class AdminMobileController extends Controller
         return view('admin-mobile.change-password', [
             'action' => route('admin.change-password.update'),
             'backUrl' => route('admin.profile'),
+            'activeMenu' => 'profile',
         ]);
     }
 

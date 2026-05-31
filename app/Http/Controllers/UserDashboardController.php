@@ -321,6 +321,7 @@ class UserDashboardController extends Controller
         return view('user.change-password', [
             'action' => route('user.change-password.update'),
             'backUrl' => route('user.profile'),
+            'activeMenu' => 'profile',
         ]);
     }
 
