@@ -10,6 +10,7 @@ use App\Models\Payment;
 use App\Services\AffanPayService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 
 class UserDashboardController extends Controller
 {
@@ -311,5 +312,35 @@ class UserDashboardController extends Controller
         }
 
         return response()->json(['success' => true]);
+    }
+
+    public function changePassword()
+    {
+        $user = Auth::user();
+
+        return view('user.change-password', [
+            'action' => route('user.change-password.update'),
+            'backUrl' => route('user.profile'),
+        ]);
+    }
+
+    public function updatePassword(Request $request)
+    {
+        $request->validate([
+            'current_password' => 'required',
+            'password' => 'required|string|min:8|confirmed',
+        ]);
+
+        $user = Auth::user();
+
+        if (!Hash::check($request->current_password, $user->password)) {
+            return redirect()->route('user.change-password')->with('error', 'Kata laluan semasa tidak betul.');
+        }
+
+        $user->update([
+            'password' => Hash::make($request->password),
+        ]);
+
+        return redirect()->route('user.profile')->with('success', 'Kata laluan berjaya ditukar.');
     }
 }

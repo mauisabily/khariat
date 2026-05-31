@@ -26,6 +26,8 @@ Route::middleware(['auth', 'App\Http\Middleware\RedirectIfNotUser'])->prefix('us
     Route::post('/tanggungan', [UserDashboardController::class, 'storeDependent'])->name('dependents.store');
     Route::get('/pembayaran', [UserDashboardController::class, 'payments'])->name('payments');
     Route::post('/pembayaran/bayar', [UserDashboardController::class, 'payOnline'])->name('payments.pay-online');
+    Route::get('/tukar-kata-laluan', [UserDashboardController::class, 'changePassword'])->name('change-password');
+    Route::post('/tukar-kata-laluan', [UserDashboardController::class, 'updatePassword'])->name('change-password.update');
 });
 
 Route::middleware(['auth', 'App\Http\Middleware\RedirectIfNotAdmin'])->prefix('admin-mobile')->name('admin.')->group(function () {
@@ -50,4 +52,6 @@ Route::middleware(['auth', 'App\Http\Middleware\RedirectIfNotAdmin'])->prefix('a
     Route::post('/tanggungan/setting', [AdminMobileController::class, 'saveTanggunganSettings'])->name('tanggungan-settings.save');
     Route::get('/profil', [AdminMobileController::class, 'profile'])->name('profile');
     Route::put('/profil', [AdminMobileController::class, 'updateProfile'])->name('profile.update');
+    Route::get('/tukar-kata-laluan', [AdminMobileController::class, 'changePassword'])->name('change-password');
+    Route::post('/tukar-kata-laluan', [AdminMobileController::class, 'updatePassword'])->name('change-password.update');
 });

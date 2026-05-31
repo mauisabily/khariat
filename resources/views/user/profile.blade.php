@@ -104,6 +104,11 @@
 </div>
 @endif
 
+<a href="{{ route('user.change-password') }}" style="display:flex;align-items:center;justify-content:center;gap:0.5rem;width:100%;padding:0.875rem;background:var(--white);color:var(--gray-700);border:2px solid var(--gray-200);border-radius:12px;font-family:'Poppins',sans-serif;font-size:0.9375rem;font-weight:600;text-decoration:none;margin-bottom:0.75rem;transition:all 0.2s;">
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" style="width:20px;height:20px;"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
+    Tukar Kata Laluan
+</a>
+
 <form method="POST" action="{{ route('logout') }}">
     @csrf
     <button type="submit" class="btn-logout">

@@ -567,4 +567,34 @@ class AdminMobileController extends Controller
 
         return redirect()->route('admin.profile')->with('success', 'Maklumat pembayaran berjaya dikemaskini. Menunggu pengesahan Superadmin.');
     }
+
+    public function changePassword()
+    {
+        $user = Auth::user();
+
+        return view('admin-mobile.change-password', [
+            'action' => route('admin.change-password.update'),
+            'backUrl' => route('admin.profile'),
+        ]);
+    }
+
+    public function updatePassword(Request $request)
+    {
+        $request->validate([
+            'current_password' => 'required',
+            'password' => 'required|string|min:8|confirmed',
+        ]);
+
+        $user = Auth::user();
+
+        if (!Hash::check($request->current_password, $user->password)) {
+            return redirect()->route('admin.change-password')->with('error', 'Kata laluan semasa tidak betul.');
+        }
+
+        $user->update([
+            'password' => Hash::make($request->password),
+        ]);
+
+        return redirect()->route('admin.profile')->with('success', 'Kata laluan berjaya ditukar.');
+    }
 }
